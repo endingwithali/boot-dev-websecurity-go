@@ -5,6 +5,11 @@ WHERE is_active = 1
 ORDER BY name
 LIMIT ?;
 
+-- name: CountActiveProducts :one
+SELECT COUNT(*) AS total_count
+FROM products
+WHERE is_active = 1;
+
 -- name: SearchActiveProducts :many
 SELECT id, name, description, image_path, price_cents, cost_cents, inventory_count, is_active, created_at
 FROM products

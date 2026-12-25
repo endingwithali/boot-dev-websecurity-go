@@ -10,6 +10,7 @@ import (
 	"github.com/bootdotdev/learn-web-security/internal/auth/mfa"
 	"github.com/bootdotdev/learn-web-security/internal/auth/passwordreset"
 	"github.com/bootdotdev/learn-web-security/internal/auth/passwords"
+	"github.com/bootdotdev/learn-web-security/internal/auth/returnto"
 	"github.com/bootdotdev/learn-web-security/internal/auth/sessions"
 	"github.com/bootdotdev/learn-web-security/internal/httpx"
 	"github.com/bootdotdev/learn-web-security/internal/logging"
@@ -47,7 +48,7 @@ func newAuthHandler(accountStore *accounts.Store, mfaStore *mfa.Store, passwordR
 }
 
 func (handler *authHandler) LoginPage(responseWriter http.ResponseWriter, request *http.Request) {
-	returnTo := safeReturnTo(strings.Join(request.URL.Query()["returnTo"], ","))
+	returnTo := returnto.Safe(strings.Join(request.URL.Query()["returnTo"], ","))
 	errorMessage := ""
 	if request.URL.Query().Get("verification") == "restart" {
 		errorMessage = "That verification attempt is no longer valid. Log in again."
@@ -74,7 +75,7 @@ func (handler *authHandler) Login(responseWriter http.ResponseWriter, request *h
 		return
 	}
 	email = accounts.NormalizeEmail(email)
-	returnTo := safeReturnTo(returnToValue)
+	returnTo := returnto.Safe(returnToValue)
 
 	user, found, err := handler.accounts.FindUserByEmail(request.Context(), email)
 	if err != nil {
@@ -238,6 +239,13 @@ func (handler *authHandler) Logout(responseWriter http.ResponseWriter, request *
 		handler.internalError(responseWriter, request, err)
 		return
 	}
+	current, status, err := sessions.Current(request, handler.accounts)
+	if err != nil {
+		handler.internalError(responseWriter, request, err)
+	}
+	if status {
+		handler.accounts.RevokeSession(request.Context(), current.Session.Token)
+	}
 	sessions.ClearCookie(responseWriter)
 	if challengeToken != "" {
 		clearTOTPLoginChallengeCookie(responseWriter)
@@ -281,12 +289,12 @@ func (handler *authHandler) logAuthenticationEvent(_ *http.Request, eventName st
 	_ = handler.logger.Event(eventName, fields)
 }
 
-func safeReturnTo(value string) string {
-	if value == "" {
-		return "/"
-	}
-	return value
-}
+// func safeReturnTo(value string) string {
+// 	if returnto.Safe(value) == "" {
+// 		return "/"
+// 	}
+// 	return value
+// }
 
 func nullableUserID(user accounts.User, found bool) any {
 	if !found {

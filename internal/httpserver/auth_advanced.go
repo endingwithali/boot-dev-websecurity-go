@@ -11,6 +11,7 @@ import (
 	"github.com/bootdotdev/learn-web-security/internal/accounts"
 	"github.com/bootdotdev/learn-web-security/internal/auth/mfa"
 	"github.com/bootdotdev/learn-web-security/internal/auth/passwords"
+	"github.com/bootdotdev/learn-web-security/internal/auth/returnto"
 	"github.com/bootdotdev/learn-web-security/internal/auth/sessions"
 	"github.com/bootdotdev/learn-web-security/internal/httpx"
 	"github.com/bootdotdev/learn-web-security/internal/templates"
@@ -85,7 +86,7 @@ func (handler *authHandler) TOTPLogin(responseWriter http.ResponseWriter, reques
 		handler.invalidForm(responseWriter)
 		return
 	}
-	requestedReturnTo = safeReturnTo(requestedReturnTo)
+	requestedReturnTo = returnto.Safe(requestedReturnTo)
 	challengeToken := totpLoginChallengeToken(request)
 	challenge, found, err := handler.mfa.Challenge(request.Context(), challengeToken)
 	if err != nil {
@@ -268,7 +269,7 @@ func (handler *authHandler) RecoverMFA(responseWriter http.ResponseWriter, reque
 }
 
 func (handler *authHandler) PasswordResetRequestPage(responseWriter http.ResponseWriter, _ *http.Request) {
-	if err := handler.renderPasswordResetRequest(responseWriter, http.StatusOK, false, "", ""); err != nil {
+	if err := handler.renderPasswordResetRequest(responseWriter, http.StatusOK, false, ""); err != nil {
 		http.Error(responseWriter, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 	}
 }
@@ -291,7 +292,7 @@ func (handler *authHandler) RequestPasswordReset(responseWriter http.ResponseWri
 			"success":       false,
 			"failureReason": "email not found",
 		})
-		if err := handler.renderPasswordResetRequest(responseWriter, http.StatusNotFound, false, "No account exists for that email.", ""); err != nil {
+		if err := handler.renderPasswordResetRequest(responseWriter, http.StatusOK, true, ""); err != nil {
 			handler.internalError(responseWriter, request, err)
 		}
 		return
@@ -313,7 +314,7 @@ func (handler *authHandler) RequestPasswordReset(responseWriter http.ResponseWri
 		"resetToken": resetToken.Value,
 		"resetLink":  resetLink,
 	})
-	if err := handler.renderPasswordResetRequest(responseWriter, http.StatusOK, true, "", "/password-reset/"+resetToken.Value); err != nil {
+	if err := handler.renderPasswordResetRequest(responseWriter, http.StatusOK, true, ""); err != nil {
 		handler.internalError(responseWriter, request, err)
 	}
 }
@@ -401,7 +402,7 @@ func (handler *authHandler) ResetPassword(responseWriter http.ResponseWriter, re
 
 func (handler *authHandler) renderTOTPLogin(responseWriter http.ResponseWriter, statusCode int, returnTo, errorMessage string) error {
 	return handler.renderer.Render(responseWriter, statusCode, "totp-login", totpLoginPage{
-		Title: "Two-Step Verification", Error: errorMessage, ReturnTo: safeReturnTo(returnTo),
+		Title: "Two-Step Verification", Error: errorMessage, ReturnTo: returnto.Safe(returnTo),
 	})
 }
 
@@ -409,9 +410,9 @@ func (handler *authHandler) renderMFARecovery(responseWriter http.ResponseWriter
 	return handler.renderer.Render(responseWriter, statusCode, "mfa-recovery", recoveryPage{Title: "Use a Backup Code", Error: errorMessage})
 }
 
-func (handler *authHandler) renderPasswordResetRequest(responseWriter http.ResponseWriter, statusCode int, showConfirmation bool, errorMessage, resetLink string) error {
+func (handler *authHandler) renderPasswordResetRequest(responseWriter http.ResponseWriter, statusCode int, showConfirmation bool, errorMessage string) error {
 	return handler.renderer.Render(responseWriter, statusCode, "password-reset-request", passwordResetRequestPage{
-		Title: "Reset Password", Error: errorMessage, ShowConfirmation: showConfirmation, ResetLink: resetLink,
+		Title: "Reset Password", Error: errorMessage, ShowConfirmation: showConfirmation,
 	})
 }
 
@@ -459,7 +460,7 @@ func clearTOTPLoginChallengeCookie(responseWriter http.ResponseWriter) {
 
 func verificationRestartLoginPath(returnTo string) string {
 	loginPath := "/login?verification=restart"
-	if safePath := safeReturnTo(returnTo); safePath != "/" {
+	if safePath := returnto.Safe(returnTo); safePath != "/" {
 		loginPath += "&returnTo=" + url.QueryEscape(safePath)
 	}
 	return loginPath

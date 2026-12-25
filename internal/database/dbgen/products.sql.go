@@ -9,6 +9,19 @@ import (
 	"context"
 )
 
+const countActiveProducts = `-- name: CountActiveProducts :one
+SELECT COUNT(*) AS total_count
+FROM products
+WHERE is_active = 1
+`
+
+func (q *Queries) CountActiveProducts(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countActiveProducts)
+	var total_count int64
+	err := row.Scan(&total_count)
+	return total_count, err
+}
+
 const getActiveProduct = `-- name: GetActiveProduct :one
 SELECT id, name, description, image_path, price_cents, cost_cents, inventory_count, is_active, created_at
 FROM products

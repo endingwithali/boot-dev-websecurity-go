@@ -3,6 +3,7 @@ package cart
 import (
 	"math"
 	"net/http"
+	"regexp"
 	"strconv"
 
 	"github.com/bootdotdev/learn-web-security/internal/accounts"
@@ -186,7 +187,12 @@ func makeItemViews(items []Item) []itemView {
 	return viewItems
 }
 
+var quantityPattern = regexp.MustCompile(`^(0|[1-9][0-9]?)$`)
+
 func parseQuantity(value string, minimum int64) (int64, bool) {
+	if !quantityPattern.MatchString(value) {
+		return 0, false
+	}
 	parsed, err := strconv.ParseFloat(value, 64)
 	if err != nil || math.IsNaN(parsed) || math.IsInf(parsed, 0) || parsed != math.Trunc(parsed) {
 		return 0, false

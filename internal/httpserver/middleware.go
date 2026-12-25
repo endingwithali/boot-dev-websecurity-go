@@ -9,6 +9,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,18 +30,26 @@ func applyMiddleware(handler http.Handler, middlewareChain ...middleware) http.H
 	return handler
 }
 
-func permissiveCORS(next http.Handler) http.Handler {
+func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(responseWriter http.ResponseWriter, request *http.Request) {
-		if origin := request.Header.Get("Origin"); origin != "" {
-			responseWriter.Header().Set("Access-Control-Allow-Origin", origin)
-			responseWriter.Header().Set("Access-Control-Allow-Credentials", "true")
-			responseWriter.Header().Set("Vary", "Origin")
-		}
-		if request.Method == http.MethodOptions {
-			responseWriter.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			responseWriter.Header().Set("Access-Control-Allow-Headers", request.Header.Get("Access-Control-Request-Headers"))
-			responseWriter.WriteHeader(http.StatusNoContent)
-			return
+		cspDirectives := fmt.Sprintf("default-src 'self'; style-src 'self'; img-src 'self' data:; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; script-src 'self' 'nonce-%s'; frame-ancestors 'self'", httpx.CSPNonce(request.Context()))
+		responseWriter.Header().Set("Content-Security-Policy", cspDirectives)
+		responseWriter.Header().Set("X-Content-Type-Options", "nosniff")
+		responseWriter.Header().Set("X-Frame-Options", "SAMEORIGIN")
+		responseWriter.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		responseWriter.Header().Set("X-DNS-Prefetch-Control", "off")
+		responseWriter.Header().Set("X-Download-Options", "noopen")
+		responseWriter.Header().Set("X-Permitted-Cross-Domain-Policies", "none")
+		responseWriter.Header().Set("X-XSS-Protection", "0")
+		responseWriter.Header().Set("Origin-Agent-Cluster", "?1")
+
+		if (request.Method == http.MethodGet && request.URL.Path == "/shipping-widget.css") || (request.Method == http.MethodGet && request.URL.Path == "/shipping-widget.js") {
+			responseWriter.Header().Set("Cross-Origin-Opener-Policy", "cross-origin")
+			responseWriter.Header().Set("Cross-Origin-Resource-Policy", "cross-origin")
+
+		} else {
+			responseWriter.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
+			responseWriter.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 		}
 		next.ServeHTTP(responseWriter, request)
 	})
@@ -57,6 +66,35 @@ func cspNonce(next http.Handler) http.Handler {
 		request = request.WithContext(httpx.WithCSPNonce(request.Context(), nonce))
 		next.ServeHTTP(responseWriter, request)
 	})
+}
+
+func sourceValidation(appOrigin string, renderer *templates.Renderer) middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(responseWriter http.ResponseWriter, request *http.Request) {
+			if request.Method != "POST" {
+				next.ServeHTTP(responseWriter, request)
+				return
+			}
+			originHeader := request.Header.Get("Origin")
+			if originHeader == "" {
+				referrerHeader := request.Header.Get("Referer")
+				refURL, err := url.Parse(referrerHeader)
+				if err != nil ||
+					(refURL.Scheme != "http" && refURL.Scheme != "https") ||
+					refURL.Host == "" {
+					http.Error(responseWriter, http.StatusText(http.StatusForbidden), http.StatusForbidden)
+					return
+				}
+				originHeader = refURL.Scheme + "://" + refURL.Host
+			}
+
+			if originHeader != appOrigin {
+				http.Error(responseWriter, http.StatusText(http.StatusForbidden), http.StatusForbidden)
+				return
+			}
+			next.ServeHTTP(responseWriter, request)
+		})
+	}
 }
 
 func recoverPanics(logger *logging.Logger, renderer *templates.Renderer) middleware {

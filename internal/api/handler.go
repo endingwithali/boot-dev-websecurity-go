@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/bootdotdev/learn-web-security/internal/accounts"
 	"github.com/bootdotdev/learn-web-security/internal/auth/sessions"
@@ -23,6 +24,21 @@ type orderItemResponse struct {
 	ProductName string `json:"product_name"`
 	Quantity    int64  `json:"quantity"`
 	PriceCents  int64  `json:"price_cents"`
+}
+
+type productResponse struct {
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	ImagePath   string `json:"image_path"`
+	PriceCents  int64  `json:"price_cents"`
+}
+
+type orderResponse struct {
+	ID         int64  `json:"id"`
+	Status     string `json:"status"`
+	TotalCents int64  `json:"total_cents"`
+	CreatedAt  string `json:"created_at"`
 }
 
 type Handler struct {
@@ -51,11 +67,25 @@ func (handler *Handler) AccountOrders(responseWriter http.ResponseWriter, reques
 		handler.internalError(responseWriter, request, err)
 		return
 	}
-	httpx.RespondWithJSON(responseWriter, http.StatusOK, map[string]any{"orders": orders})
+
+	orderResponses := make([]orderResponse, 0, len(orders))
+	for _, order := range orders {
+		orderResponses = append(orderResponses, fromOrderToOrderResponse(order))
+	}
+	httpx.RespondWithJSON(responseWriter, http.StatusOK, map[string]any{"orders": orderResponses})
+}
+
+func fromOrderToOrderResponse(order orders.Order) orderResponse {
+	return orderResponse{
+		ID:         order.ID,
+		Status:     order.Status,
+		TotalCents: order.TotalCents,
+		CreatedAt:  order.CreatedAt,
+	}
 }
 
 func (handler *Handler) Order(responseWriter http.ResponseWriter, request *http.Request) {
-	_, ok := handler.requireAuthentication(responseWriter, request)
+	session, ok := handler.requireAuthentication(responseWriter, request)
 	if !ok {
 		return
 	}
@@ -69,7 +99,8 @@ func (handler *Handler) Order(responseWriter http.ResponseWriter, request *http.
 		handler.internalError(responseWriter, request, err)
 		return
 	}
-	if !found {
+	orderResponse := fromOrderToOrderResponse(order)
+	if !found || session.User.ID != order.UserID {
 		httpx.RespondWithJSON(responseWriter, http.StatusNotFound, map[string]string{"error": "Order not found"})
 		return
 	}
@@ -82,19 +113,62 @@ func (handler *Handler) Order(responseWriter http.ResponseWriter, request *http.
 	for _, item := range items {
 		itemResponses = append(itemResponses, orderItemResponse{ProductID: item.ProductID, ProductName: item.ProductName, Quantity: item.Quantity, PriceCents: item.PriceCents})
 	}
-	httpx.RespondWithJSON(responseWriter, http.StatusOK, map[string]any{"order": order, "items": itemResponses})
+	httpx.RespondWithJSON(responseWriter, http.StatusOK, map[string]any{"order": orderResponse, "items": itemResponses})
+}
+
+func fromStorefrontProductToProductResponse(sf storefront.Product) productResponse {
+	return productResponse{
+		ID:          sf.ID,
+		Name:        sf.Name,
+		Description: sf.Description,
+		ImagePath:   sf.ImagePath,
+		PriceCents:  sf.PriceCents,
+	}
 }
 
 func (handler *Handler) Products(responseWriter http.ResponseWriter, request *http.Request) {
-	products, err := handler.productStore.ListAllProducts(request.Context())
-	if err != nil {
-		handler.internalError(responseWriter, request, err)
+	switch request.Method {
+	case http.MethodGet:
+		activeProductCount, err := handler.productStore.CountActiveProducts(request.Context())
+		if err != nil {
+			handler.internalError(responseWriter, request, err)
+			return
+		}
+
+		products, err := handler.productStore.ListProducts(request.Context(), activeProductCount)
+		if err != nil {
+			handler.internalError(responseWriter, request, err)
+			return
+		}
+
+		productResponses := make([]productResponse, 0, len(products))
+		for _, product := range products {
+			productResponses = append(productResponses, fromStorefrontProductToProductResponse(product))
+		}
+
+		responseWriter.Header().Set("Access-Control-Allow-Origin", "*")
+		httpx.RespondWithJSON(responseWriter, http.StatusOK, map[string]any{"products": productResponses})
+		return
+	case http.MethodOptions:
+		responseWriter.Header().Set("Access-Control-Allow-Origin", "*")
+		responseWriter.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
+		responseWriter.WriteHeader(http.StatusNoContent)
 		return
 	}
-	httpx.RespondWithJSON(responseWriter, http.StatusOK, map[string]any{"products": products})
 }
 
 func (handler *Handler) WarehouseOrders(responseWriter http.ResponseWriter, request *http.Request) {
+	apiKey := request.Header.Get("X-API-KEY")
+	key, valid, err := handler.apiStore.FindKey(request.Context(), apiKey)
+	if err != nil || !valid {
+		httpx.RespondWithJSON(responseWriter, http.StatusUnauthorized, map[string]string{"error": "Unauthorized"})
+		return
+	}
+	if !strings.Contains(key.Scope, "orders:read") {
+		httpx.RespondWithJSON(responseWriter, http.StatusForbidden, map[string]string{"error": "Forbidden"})
+		return
+	}
+
 	orders, err := handler.orderStore.ListAll(request.Context())
 	if err != nil {
 		handler.internalError(responseWriter, request, err)
